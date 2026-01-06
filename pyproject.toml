@@ -1,0 +1,69 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tasreduction"
+version = "0.1.0"
+description = "Triple-axis spectrometer data reduction toolkit"
+readme = "README.md"
+license = {text = "BSD-3-Clause"}
+requires-python = ">=3.9"
+authors = [
+    {name = "NIST Center for Neutron Research"},
+]
+maintainers = [
+    {name = "William Ratcliff", email = "william.ratcliff@nist.gov"},
+]
+keywords = [
+    "neutron scattering",
+    "triple-axis spectrometer",
+    "data reduction",
+    "BT7",
+    "NIST",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: BSD License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+    "numpy",
+]
+
+[project.optional-dependencies]
+lattice = [
+    "icp-lattice-calculator",
+]
+peaks = [
+    "bumps",
+]
+nexus = [
+    "h5py",
+]
+all = [
+    "tasreduction[lattice,peaks,nexus]",
+]
+dev = [
+    "pytest",
+    "tasreduction[all]",
+]
+
+[project.urls]
+Homepage = "https://github.com/scattering/tasreduction"
+Repository = "https://github.com/scattering/tasreduction.git"
+Issues = "https://github.com/scattering/tasreduction/issues"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["tasreduction*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
