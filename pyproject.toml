@@ -44,6 +44,7 @@ lattice = [
 ]
 peaks = [
     "bumps",
+    "scipy",
 ]
 nexus = [
     "h5py",
@@ -60,6 +61,9 @@ dev = [
 Homepage = "https://github.com/scattering/tasreduction"
 Repository = "https://github.com/scattering/tasreduction.git"
 Issues = "https://github.com/scattering/tasreduction/issues"
+
+[project.entry-points."tas_copilot.tools"]
+tasreduction = "tasreduction.copilot_plugin"
 
 [tool.setuptools.packages.find]
 where = ["."]
