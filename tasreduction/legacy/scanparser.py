@@ -56,12 +56,12 @@ class scanparser:
                     if toks[-1]=='s':
                         #print 'start stop'
                         start=toks[0].split('~')
-                        start=N.array(start).astype('Float64')
+                        start=N.array(start).astype('float64')
                         prange['qx']['start']=start[0]
                         prange['qy']['start']=start[1]
                         prange['qz']['start']=start[2]
                         stop=toks[1].split('~')
-                        stop=N.array(stop).astype('Float64')
+                        stop=N.array(stop).astype('float64')
                         prange['qx']['stop']=stop[0]
                         prange['qy']['stop']=stop[1]
                         prange['qz']['stop']=stop[2]
@@ -77,9 +77,9 @@ class scanparser:
                     elif toks[-1]=='i':
                         #print 'initial step'
                         start=toks[0].split('~')
-                        start=N.array(start).astype('Float64')
+                        start=N.array(start).astype('float64')
                         step=toks[1].split('~')
-                        step=N.array(step).astype('Float64')
+                        step=N.array(step).astype('float64')
                         stop=start+(npts-1)*step
                         prange['qx']['start']=start[0]
                         prange['qy']['start']=start[1]
@@ -94,9 +94,9 @@ class scanparser:
                     center=toks[0].split('~')
                     #print 'center step'
                     #print 'center',center
-                    center=N.array(center).astype('Float64')
+                    center=N.array(center).astype('float64')
                     step=toks[1].split('~')
-                    step=N.array(step).astype('Float64')
+                    step=N.array(step).astype('float64')
                     start=center-(npts-1)/2*step
                     stop=center+(npts-1)/2*step
                     prange['qx']['start']=start[0]
