@@ -27,6 +27,14 @@ def _get_attr(source: Any, name: str):
     return None
 
 
+def _first(*values):
+    """The first value that is not None (``or`` cannot be used: readice gives NumPy arrays)."""
+    for value in values:
+        if value is not None:
+            return value
+    return None
+
+
 def _pull(dataset: Any, name: str):
     for container in (dataset, getattr(dataset, "data", None), getattr(dataset, "metadata", None)):
         if container is None:
@@ -114,18 +122,21 @@ def translate_ice_dataset(dataset: Any, signal_channel: Optional[str] = None) ->
         detector = instrument.ensure_detector(channel)
         detector.set_counts(np.asarray(values))
 
-    axis = np.asarray(_pull(dataset, "axis") or _pull(dataset, "a3") or _pull(dataset, "a4"))
+    varying = list(_pull(dataset, "varying") or [])
+    scanned = _pull(dataset, varying[0]) if varying else None
+    axis = _first(_pull(dataset, "axis"), scanned, _pull(dataset, "a3"), _pull(dataset, "a4"))
     if axis is None:
         raise ValueError("Unable to determine scan axis")
+    axis = np.asarray(axis)
     monitor = np.asarray(_pull(dataset, "monitor"))
     counts = np.asarray(_pull(dataset, signal_channel or "detector"))
     errors = np.sqrt(np.maximum(counts, 1.0))
 
     metadata_mapping: Dict[str, Any] = {
-        "ScanVariable": _pull(dataset, "scan_variable") or "axis",
+        "ScanVariable": _first(_pull(dataset, "scan_variable"), varying[0] if varying else None, "axis"),
         "Signal": signal_channel or "detector",
-        "CountType": _pull(dataset, "count_type") or _pull(dataset, "counttype"),
-        "FixedE": _pull(dataset, "fixed_energy") or _pull(dataset, "fixed") or _pull(dataset, "fixed_eief"),
+        "CountType": _first(_pull(dataset, "count_type"), _pull(dataset, "counttype")),
+        "FixedE": _first(_pull(dataset, "fixed_energy"), _pull(dataset, "fixed"), _pull(dataset, "fixed_eief")),
         "AnalyzerDetectorMode": instrument.analyzer.detector_mode,
         "AnalyzerFocusMode": instrument.analyzer.focus_mode,
         "MonoSpacing": instrument.monochromator.dspacing,
