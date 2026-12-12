@@ -28,6 +28,14 @@ If the legacy `rescalculator` package is available on your `PYTHONPATH`,
 `tasreduction` will use it for resolution-volume calculations. Polarization
 corrections are not yet implemented in this port.
 
+ICE files (`*.bt7`, written by BT-7 from October 2008 to February 2021) are read
+by the general TAS reader, tas-data-readers (`tas_data_readers.ice_scan`, not yet
+in its public release); readice is used only where that is not installed.
+`translate_ice_file` names the reader in the scan's treatments. On 800 ICE files
+from the BT-7 archive the two gave the same scan, apart from the differences listed
+in `read_ice_dataset`'s docstring (N/A as NaN, header lines written over several
+lines kept whole, and an error for a file with no complete data row).
+
 ## Capabilities
 
 * Rich metadata ported from the classic ICE/NICE headers with "distinct" rules

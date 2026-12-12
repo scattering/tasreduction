@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import re
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, Optional
 
 import numpy as np
@@ -161,14 +164,126 @@ def translate_ice_dataset(dataset: Any, signal_channel: Optional[str] = None) ->
 
 
 def translate_ice_file(filename: str, signal_channel: Optional[str] = None) -> TripleAxisScan:
-    if datareader is None:
-        raise ImportError("readice is required to translate ICE files")
-    reader = datareader()
-    dataset = reader.readbuffer(filename)
-    return translate_ice_dataset(dataset, signal_channel=signal_channel)
+    """One ICE file as a :class:`TripleAxisScan`, read by :func:`read_ice_dataset`; the treatments say which reader read it."""
+    dataset, reader = read_ice_dataset(filename)
+    scan = translate_ice_dataset(dataset, signal_channel=signal_channel)
+    scan.record_treatment(f"ICE file '{Path(filename).name}' read by {reader}")
+    return scan
 
 
-__all__ = ["translate_ice_dataset", "translate_ice_file"]
+def read_ice_dataset(filename: str) -> tuple[Any, str]:
+    """An ICE file as readice's ``datareader().readbuffer`` gives it (``.data``, ``.metadata``), and the reader's name.
+
+    The general TAS reader, tas-data-readers (``tas_data_readers.ice_scan``), reads it where it is installed; readice
+    only where it is not. The dataset follows readice's conventions, which :func:`translate_ice_dataset` was written
+    against:
+
+    - header words and column names in lower case, data cells as written;
+    - ``#Reference``, ``#Signal`` and ``#AnalyzerDetectorMode`` by their second word (``count_type``, ``signal``,
+      ``analyzerdetectormode``); ``#FixedE`` as ``efixed`` and ``ef``; ``#Lattice`` and ``#Orient`` as objects;
+      ``#ScanDescr`` as ``scan_description``, ``ranges`` and ``varying`` (the ranges that have a step);
+    - every other header line as its words, under its name (``columns``: the names of the ``#Columns`` line);
+    - ``#Date`` is not read, nor ``#BT7:END`` (written after the rows, where readice stops reading).
+
+    Where it differs from readice:
+
+    - a column with ``N/A`` in it is a float array with NaN (readice: an array of text);
+    - a key written with a trailing colon (``#ScanRanges:``) is named without it;
+    - a header value written over several lines (``#ExptDetails``) keeps all its words (readice made a key of the
+      first word of each further line), a line with a space after ``#`` (``# DESCRIPTION: ...``) is named by its
+      first word (readice: by an empty name), and a blank line makes no key;
+    - a file with no complete data row raises ValueError (readice: a scan with no points).
+    """
+    try:
+        from tas_data_readers.ice_scan import read_ice_columns, scan_ranges
+    except ImportError:
+        if datareader is None:
+            raise ImportError("translating ICE files needs tas-data-readers (tas_data_readers.ice_scan), or readice") from None
+        return datareader().readbuffer(filename), "readice"
+    record = read_ice_columns(filename)
+    if record is None:
+        raise ValueError(f"{filename}: no #Columns line or no complete data row")
+    data = SimpleNamespace()
+    for name, values in record["columns"].items():
+        setattr(data, name.lower(), np.asarray(values, dtype=float))
+    for name, cells in record["text_columns"].items():
+        setattr(data, name.lower(), np.asarray(cells))
+    metadata = SimpleNamespace(columns=[name.lower() for name in record["names"]])
+    for key, value in record["header"].items():
+        name = key.lower()
+        if name not in ("date", "bt7:end"):
+            _ice_metadata(metadata, name, value, scan_ranges)
+    if not hasattr(metadata, "filename"):
+        _ice_file_name(metadata, Path(str(filename)).name)
+    return SimpleNamespace(data=data, metadata=metadata, header=[]), "tas_data_readers.ice_scan"
+
+
+class IceOrientation:
+    """``#Orient h1 k1 l1 h2 k2 l2``, as readice keeps it."""
+
+    def __init__(self, orient1=None, orient2=None):
+        self.orient1 = orient1
+        self.orient2 = orient2
+
+
+class IceLattice:
+    """``#Lattice a b c alpha beta gamma``, as readice keeps it."""
+
+    def __init__(self, a, b, c, alpha, beta, gamma):
+        self.a, self.b, self.c, self.alpha, self.beta, self.gamma = a, b, c, alpha, beta, gamma
+
+
+_WORD_LISTS = ("fixed", "analyzerdetectordevicesofinterest", "analyzerddgroup", "analyzerdoordetectorgroup",
+               "analyzersdgroup", "analyzerpsdgroup")
+_FIRST_WORD = {"instrname": "instrument", "exptid": "experiment_id", "temperatureunits": "temperature_units",
+               "analyzerfocusmode": "analyzerfocusmode", "monovertifocus": "monovertifocus", "monohorizfocus": "monohorizfocus"}
+_SECOND_WORD = {"analyzerdetectormode": "analyzerdetectormode", "reference": "count_type", "signal": "signal"}
+_NUMBER = {"epoch": "epoch", "monospacing": "monochromator_dspacing", "anaspacing": "analyzer_dspacing"}
+
+
+def _ice_metadata(metadata: SimpleNamespace, name: str, value: str, scan_ranges) -> None:
+    """One header line into readice's metadata; a line without the words readice indexes sets nothing."""
+    words = value.lower().split()
+    try:
+        if name in _NUMBER:
+            setattr(metadata, _NUMBER[name], float(words[0]))
+        elif name in _FIRST_WORD:
+            setattr(metadata, _FIRST_WORD[name], words[0])
+        elif name in _SECOND_WORD:
+            setattr(metadata, _SECOND_WORD[name], words[1])
+        elif name in _WORD_LISTS:
+            setattr(metadata, "fixed_devices" if name == "fixed" else name, words)
+        elif name == "filename":
+            _ice_file_name(metadata, words[0])
+        elif name == "comment":
+            metadata.comment = "".join(" " + word for word in words)
+        elif name == "orient":
+            numbers = [float(word) for word in words[:6]]
+            metadata.orientation = IceOrientation(numbers[:3], numbers[3:6])
+        elif name == "lattice":
+            metadata.lattice = IceLattice(*[float(word) for word in words[:6]])
+        elif name == "fixede":
+            metadata.efixed = words[0]
+            if len(words) > 1:
+                metadata.ef = float(words[1])
+        elif name == "scandescr":
+            metadata.scan_description = "".join(word + " " for word in words)
+            metadata.ranges = scan_ranges({"ScanDescr": value})
+            metadata.varying = [axis for axis, span in metadata.ranges.items() if abs(span["step"]) > 1e-6]
+        else:
+            setattr(metadata, name, words)
+    except (IndexError, ValueError, TypeError):
+        pass
+
+
+def _ice_file_name(metadata: SimpleNamespace, filename: str) -> None:
+    metadata.filename = filename
+    match = re.match(r"^(?P<base>[^.]*?)(?P<seq>[0-9]*)(?P<ext>[.].*)?$", filename + ("" if filename.endswith(".bt7") else ".bt7"))
+    metadata.filebase = match.group("base") if match else filename
+    metadata.fileseq_number = match.group("seq") if match else ""
+
+
+__all__ = ["translate_ice_dataset", "translate_ice_file", "read_ice_dataset"]
 PSD_CHANNELS = [f"psdc{i:02d}" for i in range(48)] + ["psdet"]
 SINGLE_CHANNELS = ["sdc0", "sdc1", "sdc2", "singledet"]
 DIFF_CHANNELS = ["ddc0", "ddc1", "ddc2", "diffdet"]

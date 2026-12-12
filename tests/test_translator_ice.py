@@ -1,10 +1,22 @@
-"""translate_ice_file through readice (skipped where readice is not installed)."""
+"""translate_ice_file: the file read by tas-data-readers where it is installed, else by readice."""
+import importlib.util
+import sys
+
 import numpy as np
 import pytest
 
-pytest.importorskip("readice")
+from tasreduction.translator import read_ice_dataset, translate_ice_file
 
-from tasreduction.translator import translate_ice_file
+
+def _installed(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except ModuleNotFoundError:
+        return False
+
+
+GENERAL = _installed("tas_data_readers") and _installed("tas_data_readers.ice_scan")
+READICE = _installed("readice")
 
 ICE_TEXT = """#ICE           0.4.0
 #Filename    fpx811931
@@ -29,6 +41,7 @@ ICE_TEXT = """#ICE           0.4.0
 """
 
 
+@pytest.mark.skipif(not (GENERAL or READICE), reason="neither tas-data-readers nor readice is installed")
 def test_translate_ice_file_uses_the_scanned_motor(tmp_path):
     path = tmp_path / "fpx811931.bt7"
     path.write_text(ICE_TEXT)
@@ -38,3 +51,40 @@ def test_translate_ice_file_uses_the_scanned_motor(tmp_path):
     assert np.allclose(scan.monitor, [7300, 7310, 7305])
     assert scan.metadata.as_dict().get("ScanVariable") == "a4"
     assert np.allclose(np.asarray(scan.instrument.analyzer.blades[0], dtype=float), 95.0)
+    assert scan.treatments[-1] == "ICE file 'fpx811931.bt7' read by " + ("tas_data_readers.ice_scan" if GENERAL else "readice")
+
+
+@pytest.mark.skipif(not GENERAL, reason="tas-data-readers with its ICE reader is not installed")
+def test_the_general_reader_follows_readices_conventions(tmp_path):
+    path = tmp_path / "fpx811931.bt7"
+    path.write_text(ICE_TEXT + "#BT7:END\n")
+    dataset, reader = read_ice_dataset(str(path))
+    meta, data = dataset.metadata, dataset.data
+    assert reader == "tas_data_readers.ice_scan"
+    assert (meta.count_type, meta.signal, meta.analyzerdetectormode, meta.analyzerfocusmode) == ("time", "detector", "undefined", "energy")
+    assert meta.varying == ["a4"] and meta.ranges["a4"]["step"] == pytest.approx(0.25)
+    assert (meta.efixed, meta.ef, meta.monochromator_dspacing, meta.epoch) == ("ei", 1.0, 3.35416, 1423088787.88)
+    assert (meta.lattice.c, meta.lattice.gamma, meta.orientation.orient2) == (17.2, 120.0, [0.0, 0.0, 1.0])
+    assert (meta.filename, meta.filebase, meta.fileseq_number, meta.experiment_id, meta.instrument) == ("fpx811931", "fpx", "811931", "20210", "bt7")
+    assert not hasattr(meta, "date") and not hasattr(meta, "bt7:end")
+    assert np.allclose(data.a4, [85.02, 85.27, 85.52]) and np.isnan(data.a5).all()      # N/A: NaN (readice: text)
+
+
+@pytest.mark.skipif(not (GENERAL and READICE), reason="needs both tas-data-readers and readice")
+def test_both_readers_give_the_same_scan(tmp_path, monkeypatch):
+    path = tmp_path / "fpx811931.bt7"
+    path.write_text(ICE_TEXT)
+    general = translate_ice_file(str(path))
+    monkeypatch.setitem(sys.modules, "tas_data_readers.ice_scan", None)
+    legacy = translate_ice_file(str(path))
+    for name in ("axis", "counts", "monitor", "errors"):
+        assert np.array_equal(getattr(general, name), getattr(legacy, name))
+    a, b = general.metadata.as_dict(), legacy.metadata.as_dict()
+    assert set(a) == set(b)
+    for key in a:
+        if key in ("lattice", "orientation"):
+            assert vars(a[key]) == vars(b[key])
+        elif key != "a5":
+            assert a[key] == b[key], key
+    blades = [np.asarray(x, dtype=float) for x in general.instrument.analyzer.blades if x is not None]
+    assert blades and all(np.array_equal(x, np.asarray(y, dtype=float)) for x, y in zip(blades, [y for y in legacy.instrument.analyzer.blades if y is not None]))
